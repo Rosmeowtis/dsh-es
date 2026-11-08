@@ -84,6 +84,8 @@ function parse(file) {
 		probe: probeIdx >= 0,
 		probeTool: probeIdx < 0 ? null : calls[probeIdx].tool,
 		status,
+		// 评测期间仓库被改动过：text = 旧版纯文本输出，json = 新版 {root,paths}
+		format: (() => { const r = results.get(es[0]?.callId); const t = typeof r?.result === "string" ? r.result : JSON.stringify(r?.result ?? ""); return t.includes("paths") ? "json" : "text"; })(),
 		ms: meta.ms,
 		answer: (final?.text ?? meta.stderrTail ?? '').replace(/\s+/g, ' ').slice(0, 200),
 	};
@@ -150,6 +152,7 @@ function report(runDir) {
 	L.push(`| es_search 调用报错数（含工具 30s 超时） | ${all.reduce((n, r) => n + r.esErrors, 0)} |`);
 	L.push(`| 未调用 es_search 的运行 | ${rows.filter((r) => r.status === 'no-es-call').length} |`);
 	L.push(`| 失败 / 超时运行 | ${rows.filter((r) => r.status === 'failed').length} / ${rows.filter((r) => r.status === 'timeout').length} |`);
+	L.push(`| 按输出格式分组（评测中途仓库被改动） | text ${rows.filter((r) => r.format === 'text').length} 次 → 查阅 ${rate(rows.filter((r) => r.format === 'text'))}；json ${rows.filter((r) => r.format === 'json').length} 次 → 查阅 ${rate(rows.filter((r) => r.format === 'json'))} |`);
 	L.push(`| 会话隔离 | ${dupSessions.length ? `⚠ 发现重复 session id：${[...new Set(dupSessions)].join(', ')}` : `通过（${ids.length} 个 session id 互不相同）`} |`, '');
 	L.push('### 各用例触发情况', '');
 	L.push('| 用例 | 类别 | 触发轮数 | 平均 es 调用 |', '|---|---|---|---|');
