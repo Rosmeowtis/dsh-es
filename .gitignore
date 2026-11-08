@@ -2,3 +2,4 @@ node_modules/
 .verify/
 .probe/
 test/.es-smoke.txt
+test/agent-eval/runs/

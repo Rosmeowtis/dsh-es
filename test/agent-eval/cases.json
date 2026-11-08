@@ -1,0 +1,22 @@
+[
+  { "id": "b01-name", "category": "basic", "prompt": "帮我找一下电脑上叫 package.json 的文件在哪些位置，列出前 10 个。" },
+  { "id": "b02-ext", "category": "basic", "prompt": "D 盘上有哪些 .iso 镜像文件？" },
+  { "id": "b03-folder", "category": "basic", "prompt": "找出所有名叫 node_modules 的文件夹，告诉我总共有多少个。" },
+  { "id": "b04-today", "category": "basic", "prompt": "今天修改过的 Markdown 文件有哪些？" },
+  { "id": "b05-size", "category": "basic", "prompt": "找出电脑上大于 4GB 的文件，按大小从大到小列出前 10 个。" },
+  { "id": "b06-path", "category": "basic", "prompt": "在 D:/ros/repos 下面找所有的 .ts 文件，统计数量。" },
+  { "id": "b07-latest", "category": "basic", "prompt": "最近修改的 5 个 PDF 文件是哪些？" },
+  { "id": "b08-wildcard", "category": "basic", "prompt": "找名字以 report 开头、扩展名是 docx 的文件。" },
+  { "id": "b09-exclude", "category": "basic", "prompt": "找出 D:/ros 下所有 .log 文件，但不要 node_modules 里面的。" },
+  { "id": "b10-case", "category": "basic", "prompt": "找文件名严格是大写 README.md 的文件（区分大小写），给我数量。" },
+  { "id": "a01-multiext", "category": "advanced", "prompt": "找出 D 盘里所有的图片文件（jpg、png、webp 都算），统计数量。" },
+  { "id": "a02-created-range", "category": "advanced", "prompt": "找 2025 年 10 月期间创建的 .docx 文件。" },
+  { "id": "a03-empty-folder", "category": "advanced", "prompt": "D:/ros 下面有哪些空文件夹？" },
+  { "id": "a04-empty-file", "category": "advanced", "prompt": "找出 D:/ros/repos 里大小为 0 字节的文件。" },
+  { "id": "a05-wholeword", "category": "advanced", "prompt": "找文件名里包含完整单词 test（不要 testing、latest 这种）的 .py 文件。" },
+  { "id": "a06-dupes", "category": "advanced", "prompt": "D:/ros 下有哪些重名的 .md 文件？列出几个重复次数最多的文件名。" },
+  { "id": "a07-hidden", "category": "advanced", "prompt": "找出 C:/Users/ros 目录下所有带隐藏属性的文件夹。" },
+  { "id": "a08-depth", "category": "advanced", "prompt": "只看 D:/ros 的直接子文件夹（不递归），列出来。" },
+  { "id": "a09-combo", "category": "advanced", "prompt": "找出上周修改过、大于 100MB、并且不在 Windows 系统目录里的视频文件（mp4 或 mkv）。" },
+  { "id": "a10-length", "category": "advanced", "prompt": "找出完整路径长度超过 200 个字符的文件，给几个例子。" }
+]
