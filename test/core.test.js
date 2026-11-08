@@ -23,7 +23,7 @@ import {
 	paginate,
 	parseCount,
 	parseResults,
-	renderSearch,
+	searchResult,
 	splitQuery,
 } from '../lib/core.js';
 
@@ -163,12 +163,15 @@ test('paginate honours a configured page size', () => {
 	assert.deepEqual(paginate(0, 1, 250), { page: 1, totalPages: 1, offset: 0 });
 });
 
-test('renderSearch emits the exact three-line header and no trailing newline', () => {
-	assert.equal(
-		renderSearch({ count: 2, page: 1, totalPages: 1, results: ['D:/a', 'C:/b'] }),
-		'count: 2\npage: 1 / 1\nresults:\nD:/a\nC:/b',
+test('searchResult mirrors glob\'s root+paths shape and keeps the paging facts', () => {
+	assert.deepEqual(
+		searchResult({ count: 2, page: 1, totalPages: 1, results: ['D:/a', 'C:/b'] }),
+		{ root: null, paths: ['D:/a', 'C:/b'], count: 2, page: 1, totalPages: 1 },
 	);
-	assert.equal(renderSearch({ count: 0, page: 1, totalPages: 1, results: [] }), 'count: 0\npage: 1 / 1\nresults:');
+	assert.deepEqual(
+		searchResult({ count: 0, page: 1, totalPages: 1, results: [] }),
+		{ root: null, paths: [], count: 0, page: 1, totalPages: 1 },
+	);
 });
 
 test('esErrorText localizes both the IPC failure and the generic failure', () => {

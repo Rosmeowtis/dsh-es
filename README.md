@@ -63,18 +63,21 @@ dsh --profile web --dump-config
 
 ## 输出
 
-工具返回纯文本（无 JSON）：
+工具返回与 harness 自带 `glob` 同构的结构化对象（模型看到的是格式化后的 JSON）：
 
-```
-count: 36984
-page: 1 / 370
-results:
-D:/ros/x/a.md
-D:/ros/y/b.md
+```json
+{
+  "root": null,
+  "paths": ["D:/ros/x/a.md", "D:/ros/y/b.md"],
+  "count": 36984,
+  "page": 1,
+  "totalPages": 370
+}
 ```
 
-- `count` 是查询命中总数，`page` 是「当前页 / 总页数」，`results:` 之后每行一个路径。
-- 没有结果时 `results:` 后为空，`page` 显示 `1 / 1`。
+- `root` 恒为 `null`：es.exe 是全盘搜索，没有工作区根；保留该字段是为了与 `glob` 的 `{ root, paths }` 对齐，代码模式里可以直接取 `result.paths`。
+- `count` 是查询命中总数，`page` / `totalPages` 是当前页与总页数，`paths` 是本页结果。
+- 没有结果时 `paths` 为空数组，`page` 显示 `1`、`totalPages` 为 `1`。
 - 分页：先从 `es.exe` 取总数（`-get-result-count`），再取该页（`-n <pageSize> -o (page-1)*pageSize`），每页条数即配置项 `pageSize`；`page` 超出范围时会被夹到最后一页。
 - 每次调用最多 spawn 两次 `es.exe`：一次取总数，一次取本页（`count` 为 0 时只跑取总数那一次）。
 
