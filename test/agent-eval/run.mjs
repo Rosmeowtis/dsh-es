@@ -5,7 +5,7 @@
 //   node test/agent-eval/run.mjs [--repeat 1..3] [--only <id>] [--timeout <秒>]
 //   node test/agent-eval/run.mjs --report <runs 目录>   # 只根据已有日志重新生成报告
 import { spawn, execSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -65,6 +65,8 @@ function parse(file) {
 	const results = new Map(events.filter((e) => e.type === 'tool_result').map((e) => [e.callId, e]));
 	const es = calls.filter((c) => c.tool === 'es_search');
 	const docIdx = calls.findIndex((c) => JSON.stringify(c.input ?? {}).includes(DOC_MARK));
+	// 绕过文档、直接翻 es.exe 帮助探查语法的运行（同一诉求的替代路径）。
+	const probeIdx = calls.findIndex((c) => { const s = JSON.stringify(c.input ?? {}); return (s.includes("es.exe") || s.includes("& es ") || s.includes("es -")) && (s.includes("-h") || s.includes("-help")); });
 	const firstEs = calls.findIndex((c) => c.tool === 'es_search');
 	const final = events.find((e) => e.type === 'final');
 	let status = 'ok';
@@ -79,6 +81,8 @@ function parse(file) {
 		docRead: docIdx >= 0,
 		docTiming: docIdx < 0 ? '-' : firstEs < 0 || docIdx < firstEs ? 'before' : 'after',
 		docTool: docIdx < 0 ? null : calls[docIdx].tool,
+		probe: probeIdx >= 0,
+		probeTool: probeIdx < 0 ? null : calls[probeIdx].tool,
 		status,
 		ms: meta.ms,
 		answer: (final?.text ?? meta.stderrTail ?? '').replace(/\s+/g, ' ').slice(0, 200),
@@ -118,6 +122,7 @@ function report(runDir) {
 	const dupSessions = ids.filter((s, i) => ids.indexOf(s) !== i);
 	const valid = rows.filter((r) => r.status === 'ok' || r.status === 'no-es-call');
 	const rate = (rs) => pct(rs.filter((r) => r.docRead).length, rs.length);
+	const all = rows;
 	const byCat = (cat) => valid.filter((r) => r.category === cat);
 	const rounds = Math.max(...rows.map((r) => r.round));
 	const esCalls = valid.reduce((n, r) => n + r.esInputs.length, 0);
@@ -134,18 +139,22 @@ function report(runDir) {
 	L.push('```text', info.plugins, '```', '');
 	L.push('## 汇总', '');
 	L.push('| 指标 | 值 |', '|---|---|');
-	L.push(`| syntax 文档查阅触发率（总体） | ${rate(valid)} |`);
+	L.push(`| syntax 文档查阅触发率（总体，${all.length} 次运行） | ${rate(all)} |`);
+	L.push(`| 同上，仅统计正常完成（${valid.length} 次） | ${rate(valid)} |`);
 	L.push(`| 触发率 · basic | ${rate(byCat('basic'))} |`, `| 触发率 · advanced | ${rate(byCat('advanced'))} |`);
+	L.push(`| 用非 es 工具（pwsh/glob/grep 等）辅助作答的运行 | ${rows.filter((r) => r.otherTools.length).length} |`);
+	L.push(`| 未读文档但直接翻 \`es.exe -h\` 探查语法的运行 | ${valid.filter((r) => !r.docRead && r.probe).length} |`);
+	L.push(`| 既未读文档也未翻帮助（凭内置语法作答） | ${all.filter((r) => !r.docRead && !r.probe).length} |`);
 	L.push(`| 查阅时机 先查后搜 / 搜后再查 | ${valid.filter((r) => r.docTiming === 'before').length} / ${valid.filter((r) => r.docTiming === 'after').length} |`);
-	L.push(`| 平均每次运行 es_search 调用数 | ${valid.length ? (esCalls / valid.length).toFixed(2) : '-'} |`);
-	L.push(`| es_search 调用报错数 | ${valid.reduce((n, r) => n + r.esErrors, 0)} |`);
+	L.push(`| 平均每次运行 es_search 调用数 | ${all.length ? (all.reduce((n, r) => n + r.esInputs.length, 0) / all.length).toFixed(2) : '-'} |`);
+	L.push(`| es_search 调用报错数（含工具 30s 超时） | ${all.reduce((n, r) => n + r.esErrors, 0)} |`);
 	L.push(`| 未调用 es_search 的运行 | ${rows.filter((r) => r.status === 'no-es-call').length} |`);
 	L.push(`| 失败 / 超时运行 | ${rows.filter((r) => r.status === 'failed').length} / ${rows.filter((r) => r.status === 'timeout').length} |`);
 	L.push(`| 会话隔离 | ${dupSessions.length ? `⚠ 发现重复 session id：${[...new Set(dupSessions)].join(', ')}` : `通过（${ids.length} 个 session id 互不相同）`} |`, '');
 	L.push('### 各用例触发情况', '');
 	L.push('| 用例 | 类别 | 触发轮数 | 平均 es 调用 |', '|---|---|---|---|');
 	for (const c of cases) {
-		const rs = valid.filter((r) => r.id === c.id);
+		const rs = rows.filter((r) => r.id === c.id);
 		if (!rows.some((r) => r.id === c.id)) continue;
 		const avg = rs.length ? (rs.reduce((n, r) => n + r.esInputs.length, 0) / rs.length).toFixed(1) : '-';
 		L.push(`| ${c.id} | ${c.category} | ${rs.filter((r) => r.docRead).length}/${rs.length} | ${avg} |`);
@@ -166,6 +175,8 @@ function report(runDir) {
 	const bad = rows.filter((r) => r.status === 'failed' || r.status === 'timeout');
 	L.push('## 失败 / 超时', '');
 	L.push(bad.length ? bad.map((r) => `- ${r.id} r${r.round}：${r.status} — ${cell(r.answer)}`).join('\n') : '无。', '');
+	const findings = join(HERE, 'findings.md');
+	if (existsSync(findings)) L.push(readFileSync(findings, 'utf8'));
 	writeFileSync(join(HERE, 'report.md'), L.join('\n'));
 	console.log(`report: ${join(HERE, 'report.md')}`);
 }
