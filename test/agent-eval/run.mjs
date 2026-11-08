@@ -129,7 +129,7 @@ function report(runDir) {
 	L.push('| 项 | 值 |', '|---|---|');
 	L.push(`| 时间 | ${info.time} |`, `| dsh 版本 | ${info.dsh} |`, `| dsh 入口 | \`${info.dshBin}\` |`, `| profile | ${PROFILE}（dsh-base + dsh-headless + dsh-es，启用 credentials） |`);
 	L.push(`| model id | ${info.model} |`, `| dsh-es 版本 | ${info.dshEs} |`, `| es.exe 版本 | ${info.es} |`);
-	L.push(`| 用例 × 轮次 | ${cases.length} × ${rounds}，每次运行均为独立新会话 |`, '');
+	L.push(`| 用例 × 轮次 | ${new Set(rows.map((r) => r.id)).size} × ${rounds}，每次运行均为独立新会话 |`, '');
 	L.push('插件列表（`dsh plugins list` 在 0.2.2-rc.1 中不存在，等价命令为 `dsh plugin --profile estest list`）：', '');
 	L.push('```text', info.plugins, '```', '');
 	L.push('## 汇总', '');
