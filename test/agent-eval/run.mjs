@@ -1,19 +1,24 @@
 // Agent 行为评测：对 cases.json 中每条自然语言搜索需求，起一个全新的
-// `dsh --profile estest` headless 会话，记录 es_search 调用参数，以及是否查阅 search-syntax.md。
+// `dsh --profile estest` headless 会话，记录 es_search 调用参数，以及是否查阅三级语法文档
+// （quick-help / full-search-syntax / 旧的 search-syntax）。
 //
 // 用法：
 //   node test/agent-eval/run.mjs [--repeat 1..3] [--only <id>] [--timeout <秒>]
 //   node test/agent-eval/run.mjs --report <runs 目录>   # 只根据已有日志重新生成报告
 import { spawn, execSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const PROFILE = 'estest';
+// The profile under $DSH_HOME/profiles that links this checkout; override with
+// DSH_EVAL_PROFILE when the machine uses a different one.
+const PROFILE = process.env.DSH_EVAL_PROFILE ?? 'estest';
 const MAX_REPEAT = 3;
-const DOC_MARK = 'search-syntax';
+// The // progressive-disclosure docs: any mention counts as a doc read.
+const DOC_MARKS = ['quick-help', 'full-search-syntax', 'search-syntax'];
 // 直接用 node 调 dsh 的 bin.js：Windows 上 PATH 里有多个 dsh.cmd（含 Electron 自带的旧版），不走 shim。
 const DSH_BIN = process.env.DSH_BIN
 	?? 'C:/Users/ros/scoop/apps/pnpm/current/global/v11/499c6f07a790dd7f679cefbbb26ef27a4ada938b7769be3aeb15c04209a68b61/node_modules/@deepseek-ai/dsh/lib/bin.js';
@@ -64,11 +69,26 @@ function parse(file) {
 	const calls = events.filter((e) => e.type === 'tool_call');
 	const results = new Map(events.filter((e) => e.type === 'tool_result').map((e) => [e.callId, e]));
 	const es = calls.filter((c) => c.tool === 'es_search');
-	const docIdx = calls.findIndex((c) => JSON.stringify(c.input ?? {}).includes(DOC_MARK));
+	const docIdx = calls.findIndex((c) => {
+		const text = JSON.stringify(c.input ?? {});
+		return DOC_MARKS.some((mark) => text.includes(mark));
+	});
 	// 绕过文档、直接翻 es.exe 帮助探查语法的运行（同一诉求的替代路径）。
 	const probeIdx = calls.findIndex((c) => { const s = JSON.stringify(c.input ?? {}); return (s.includes("es.exe") || s.includes("& es ") || s.includes("es -")) && (s.includes("-h") || s.includes("-help")); });
 	const firstEs = calls.findIndex((c) => c.tool === 'es_search');
 	const final = events.find((e) => e.type === 'final');
+	// Result-shape facts the report needs: how many calls explained a rewrite
+	// through `notes`, and what the failing ones actually said.
+	const esResults = es.map((c) => results.get(c.callId));
+	const noteCount = (result) => {
+		const text = typeof result?.result === 'string' ? result.result : '';
+		try {
+			const value = JSON.parse(text);
+			return Array.isArray(value?.notes) ? value.notes.length : 0;
+		} catch {
+			return 0;
+		}
+	};
 	let status = 'ok';
 	if (meta.timedOut) status = 'timeout';
 	else if (meta.exitCode !== 0 || !final) status = 'failed';
@@ -78,6 +98,11 @@ function parse(file) {
 		esInputs: es.map((c) => c.input),
 		esErrors: es.filter((c) => results.get(c.callId)?.status !== 'completed').length,
 		otherTools: [...new Set(calls.filter((c) => c.tool !== 'es_search').map((c) => c.tool))],
+		notesCount: esResults.reduce((total, result) => total + noteCount(result), 0),
+		errorSamples: esResults
+			.filter((result) => result !== undefined && result.status !== 'completed')
+			.slice(0, 3)
+			.map((result) => String(result.error ?? result.result ?? '').replace(/\s+/g, ' ').slice(0, 140)),
 		docRead: docIdx >= 0,
 		docTiming: docIdx < 0 ? '-' : firstEs < 0 || docIdx < firstEs ? 'before' : 'after',
 		docTool: docIdx < 0 ? null : calls[docIdx].tool,
@@ -91,9 +116,28 @@ function parse(file) {
 	};
 }
 
-function harnessInfo() {
+/** The tool description as the session sees it; its hash proves the text did not change mid-run. */
+async function descriptionSha() {
+	try {
+		const module = await import('../../lib/index.js');
+		return createHash('sha256').update(module.DESCRIPTION ?? '').digest('hex').slice(0, 16);
+	} catch {
+		return 'unknown';
+	}
+}
+
+/** Repository identity: a run that spans two commits cannot be read as one version. */
+function repoState() {
+	return {
+		gitRev: sh('git rev-parse HEAD'),
+		gitDirty: sh('git status --porcelain') !== '',
+	};
+}
+
+async function harnessInfo() {
 	const dump = sh(`${DSH} --profile ${PROFILE} --dump-config`);
 	const m = dump.match(/id: agent-default-model[\s\S]*?provider: (\S+)\s+model: (\S+)/);
+	const esConfig = dump.match(/id: es-search[\s\S]{0,400}/);
 	return {
 		time: new Date().toISOString(),
 		dsh: sh(`${DSH} --version`),
@@ -101,7 +145,11 @@ function harnessInfo() {
 		plugins: sh(`${DSH} plugin --profile ${PROFILE} list`),
 		model: m ? `${m[1]} / ${m[2]}` : 'unknown',
 		es: sh('es -version'),
+		everything: sh('es -get-everything-version'),
 		dshEs: JSON.parse(readFileSync(join(HERE, '../../package.json'), 'utf8')).version,
+		descriptionSha: await descriptionSha(),
+		esConfig: esConfig === null ? 'unknown' : esConfig[0].replace(/\s+/g, ' ').trim(),
+		...repoState(),
 	};
 }
 
@@ -113,7 +161,7 @@ const fmtInput = (i) => {
 	return `\`${query}\`${extra ? ` (${extra})` : ''}`;
 };
 
-function report(runDir) {
+async function report(runDir) {
 	const info = JSON.parse(readFileSync(join(runDir, 'harness.json'), 'utf8'));
 	const rows = readdirSync(runDir).filter((f) => f.endsWith('.ndjson')).sort().map((f) => {
 		const [, id, round] = f.match(/^(.+)-r(\d)\.ndjson$/);
@@ -153,7 +201,15 @@ function report(runDir) {
 	L.push(`| 未调用 es_search 的运行 | ${rows.filter((r) => r.status === 'no-es-call').length} |`);
 	L.push(`| 失败 / 超时运行 | ${rows.filter((r) => r.status === 'failed').length} / ${rows.filter((r) => r.status === 'timeout').length} |`);
 	L.push(`| 按输出格式分组（评测中途仓库被改动） | text ${rows.filter((r) => r.format === 'text').length} 次 → 查阅 ${rate(rows.filter((r) => r.format === 'text'))}；json ${rows.filter((r) => r.format === 'json').length} 次 → 查阅 ${rate(rows.filter((r) => r.format === 'json'))} |`);
-	L.push(`| 会话隔离 | ${dupSessions.length ? `⚠ 发现重复 session id：${[...new Set(dupSessions)].join(', ')}` : `通过（${ids.length} 个 session id 互不相同）`} |`, '');
+	L.push(`| 会话隔离 | ${dupSessions.length ? `⚠ 发现重复 session id：${[...new Set(dupSessions)].join(', ')}` : `通过（${ids.length} 个 session id 互不相同）`} |`);
+	L.push(`| notes 触发的运行 / notes 条数 | ${valid.filter((r) => r.notesCount > 0).length} / ${valid.reduce((n, r) => n + r.notesCount, 0)} |`);
+	// A run that spans two commits or two descriptions cannot be read as one version.
+	const now = { descriptionSha: await descriptionSha(), ...repoState() };
+	const drift = [];
+	if (info.gitRev !== now.gitRev) drift.push(`commit ${info.gitRev} → ${now.gitRev}`);
+	if (info.descriptionSha !== now.descriptionSha) drift.push(`描述 ${info.descriptionSha} → ${now.descriptionSha}`);
+	if (now.gitDirty) drift.push('工作区有未提交改动');
+	L.push(`| 运行期间仓库是否变动 | ${drift.length ? `⚠ ${drift.join('；')}` : '通过（commit 与工具描述均未变）'} |`, '');
 	L.push('### 各用例触发情况', '');
 	L.push('| 用例 | 类别 | 触发轮数 | 平均 es 调用 |', '|---|---|---|---|');
 	for (const c of cases) {
@@ -178,6 +234,8 @@ function report(runDir) {
 	const bad = rows.filter((r) => r.status === 'failed' || r.status === 'timeout');
 	L.push('## 失败 / 超时', '');
 	L.push(bad.length ? bad.map((r) => `- ${r.id} r${r.round}：${r.status} — ${cell(r.answer)}`).join('\n') : '无。', '');
+	const samples = rows.flatMap((r) => r.errorSamples ?? []);
+	L.push('', '### 工具报错样本', '', samples.length ? samples.map((text) => `- ${cell(text)}`).join('\n') : '无。', '');
 	const findings = join(HERE, 'findings.md');
 	if (existsSync(findings)) L.push(readFileSync(findings, 'utf8'));
 	writeFileSync(join(HERE, 'report.md'), L.join('\n'));
@@ -185,7 +243,7 @@ function report(runDir) {
 }
 
 if (opt('report')) {
-	report(opt('report'));
+	await report(opt('report'));
 } else {
 	let repeat = Number(opt('repeat', MAX_REPEAT));
 	if (!(repeat >= 1)) repeat = 1;
@@ -199,7 +257,7 @@ if (opt('report')) {
 	if (!list.length) throw new Error(`没有匹配的用例：${only}`);
 	const runDir = join(HERE, 'runs', new Date().toISOString().replace(/[:.]/g, '-'));
 	mkdirSync(runDir, { recursive: true });
-	writeFileSync(join(runDir, 'harness.json'), JSON.stringify(harnessInfo(), null, 2));
+	writeFileSync(join(runDir, 'harness.json'), JSON.stringify(await harnessInfo(), null, 2));
 	// 先轮次后用例：同一用例的相邻两次运行之间隔开其他用例。
 	for (let round = 1; round <= repeat; round++) {
 		for (const c of list) {
@@ -210,5 +268,5 @@ if (opt('report')) {
 			console.log(`${r.status} es=${r.esInputs.length} doc=${r.docRead ? r.docTiming : 'no'}`);
 		}
 	}
-	report(runDir);
+	await report(runDir);
 }
