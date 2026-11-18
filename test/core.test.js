@@ -17,7 +17,9 @@ import {
 	DEFAULT_COLUMNS,
 	buildCountArgv,
 	buildSearchArgv,
+	diagnoseQuery,
 	dupeMessage,
+	escapeRegex,
 	esErrorText,
 	findDupe,
 	formatPath,
@@ -25,9 +27,11 @@ import {
 	languageFromLocale,
 	normalizeColumns,
 	parseCount,
+	parseEverythingVersion,
 	parseRows,
 	searchResult,
 	splitQuery,
+	tokenizeQuery,
 	windowOffset,
 } from '../lib/core.js';
 
@@ -293,6 +297,110 @@ test('languageFromLocale and dupeMessage pick the session language', () => {
 	assert.equal(languageFromLocale(undefined), 'en');
 	assert.match(dupeMessage('dupe:', 'zh'), /本工具不支持 dupe 相关功能（dupe:/);
 	assert.match(dupeMessage('dupe-from:', 'en'), /does not support the dupe-from: operator/);
+});
+
+test('escapeRegex escapes every metacharacter a filename can contain', () => {
+	assert.equal(escapeRegex('package.json'), 'package\\.json');
+	assert.equal(escapeRegex('a+b(c)[d]{e}|f'), 'a\\+b\\(c\\)\\[d\\]\\{e\\}\\|f');
+	assert.equal(escapeRegex('a\\b'), 'a\\\\b');
+	assert.equal(escapeRegex('（原料）(2026).md'), '（原料）\\(2026\\)\\.md');
+	assert.equal(escapeRegex(''), '');
+	assert.equal(escapeRegex(undefined), '');
+});
+
+test('parseEverythingVersion maps only the 1.5 boundary', () => {
+	assert.equal(parseEverythingVersion('1.4.1.1030'), '1.4');
+	assert.equal(parseEverythingVersion('1.5.0.1300'), '1.5');
+	assert.equal(parseEverythingVersion('2.0.0.1'), '1.5');
+	assert.equal(parseEverythingVersion('ES 1.1.0.37'), '1.4');
+	assert.equal(parseEverythingVersion(''), 'unknown');
+	assert.equal(parseEverythingVersion(undefined), 'unknown');
+});
+
+test('tokenizeQuery keeps a quoted phrase in one token', () => {
+	assert.deepEqual(tokenizeQuery('a "b c" d'), ['a', '"b c"', 'd']);
+	assert.deepEqual(tokenizeQuery('  a\t b '), ['a', 'b']);
+	assert.deepEqual(tokenizeQuery(''), []);
+	assert.deepEqual(tokenizeQuery('path:"C:/Program Files (x86)" ext:exe'), ['path:"C:/Program Files (x86)"', 'ext:exe']);
+});
+
+test('diagnoseQuery moves a spaced quoted path into the -path switch', () => {
+	const moved = diagnoseQuery('path:"C:/Program Files (x86)" ext:exe', { language: 'en', everythingVersion: '1.4' });
+	assert.deepEqual(moved.switches, ['-path', 'C:/Program Files (x86)']);
+	assert.equal(moved.query, 'ext:exe');
+	assert.ok(moved.notes.length > 0);
+	// Only one switch is available; the second spaced path falls back to a wildcard.
+	const second = diagnoseQuery('path:"C:/Program Files (x86)" path:"D:/Program Files"', { language: 'en', everythingVersion: '1.4' });
+	assert.deepEqual(second.switches, ['-path', 'C:/Program Files (x86)']);
+	assert.equal(second.query, 'path:D:/Program*Files');
+	// A negated spaced directory has no switch equivalent.
+	const excluded = diagnoseQuery('ext:exe !path:"C:/Program Files (x86)"', { language: 'en', everythingVersion: '1.4' });
+	assert.deepEqual(excluded.switches, []);
+	assert.equal(excluded.query, 'ext:exe !path:C:/Program*Files*(x86)');
+});
+
+test('diagnoseQuery rewrites newer-only syntax to working equivalents', () => {
+	const one = (query) => diagnoseQuery(query, { language: 'en', everythingVersion: '1.4' });
+	assert.equal(one('location:C:/Users ext:md').query, 'path:C:/Users ext:md');
+	assert.equal(one('ancestor:C:/Users ext:md').query, 'path:C:/Users ext:md');
+	assert.equal(one('whole:package.json').query, 'wfn:package.json');
+	assert.equal(one('whole-filename:package.json').query, 'wfn:package.json');
+	assert.equal(one('name:report').query, 'report');
+	assert.equal(one('start-with:report ext:docx').query, 'report* ext:docx');
+	assert.equal(one('end-with:report ext:docx').query, '*report ext:docx');
+	// A quoted path without spaces only needs the quote characters dropped.
+	const plain = one('path:"C:/Users/ros" ext:md');
+	assert.equal(plain.query, 'path:C:/Users/ros ext:md');
+	assert.deepEqual(plain.switches, []);
+	// Terminal-wide wildcards keep the negation operator attached.
+	assert.equal(one('!whole:report.txt').query, '!wfn:report.txt');
+});
+
+test('diagnoseQuery turns attribute filters into /a switches', () => {
+	const moved = diagnoseQuery('attributes:h path:C:/Users/ros', { language: 'en', everythingVersion: '1.4' });
+	assert.deepEqual(moved.switches, ['/aH']);
+	assert.equal(moved.query, 'path:C:/Users/ros');
+	assert.deepEqual(diagnoseQuery('!attrib:h', { language: 'en', everythingVersion: '1.4' }).switches, ['/a-H']);
+	// An unparsable flag list stays in the query instead of becoming a switch.
+	assert.deepEqual(diagnoseQuery('attributes:1', { language: 'en', everythingVersion: '1.4' }).switches, []);
+});
+
+test('diagnoseQuery warns about newer-only functions only on an older Everything', () => {
+	const old = diagnoseQuery('empty: folder: path:D:/ros', { language: 'en', everythingVersion: '1.4' });
+	assert.equal(old.query, 'empty: folder: path:D:/ros');
+	assert.ok(old.notes.some((note) => note.includes('empty:')));
+	assert.deepEqual(diagnoseQuery('empty:', { language: 'en', everythingVersion: '1.5' }).notes, []);
+	assert.deepEqual(diagnoseQuery('empty:', { language: 'en', everythingVersion: 'unknown' }).notes, []);
+});
+
+test('diagnoseQuery leaves working syntax alone', () => {
+	const query = 'ext:log path:D:/ros !path:node_modules size:>1mb dm:today folder: ww:test case:README.md wfn:x len:>20 child:*.md';
+	const diagnosed = diagnoseQuery(query, { language: 'en', everythingVersion: '1.4' });
+	assert.equal(diagnosed.query, query);
+	assert.deepEqual(diagnosed.switches, []);
+	assert.deepEqual(diagnosed.notes, []);
+});
+
+test('the argv builders carry the switches the diagnosis extracted', () => {
+	const switches = ['-path', 'C:/Program Files (x86)', '/aH'];
+	assert.deepEqual(
+		buildSearchArgv('ext:exe', { switches }),
+		['-viewport-offset', '0', '-viewport-count', '100', '-path', 'C:/Program Files (x86)', '/aH', '-name', '-path-column', '-json', 'ext:exe'],
+	);
+	assert.deepEqual(
+		buildCountArgv('ext:exe', { switches }),
+		['-path', 'C:/Program Files (x86)', '/aH', '-get-result-count', 'ext:exe'],
+	);
+});
+
+test('notes ride along only when the diagnosis added some', () => {
+	const bare = searchResult({ total: 1, offset: 0, rows: [{ path: 'D:/a' }] });
+	assert.deepEqual(bare, { total: 1, count: 1, offset: 0, rows: [{ path: 'D:/a' }] });
+	const flagged = searchResult({ total: 1, offset: 0, rows: [{ path: 'D:/a' }], notes: ['rewrote location:'] });
+	const text = formatResult(flagged);
+	assert.deepEqual(JSON.parse(text), flagged);
+	assert.match(text, /"notes":\["rewrote location:"\]/);
+	assert.deepEqual(JSON.parse(formatResult({ total: 0, count: 0, offset: 0, rows: [], notes: [] })), { total: 0, count: 0, offset: 0, rows: [] });
 });
 
 test('live: es.exe answers through the count and search argv', (t) => {
