@@ -84,8 +84,8 @@ function parse(file) {
 		probe: probeIdx >= 0,
 		probeTool: probeIdx < 0 ? null : calls[probeIdx].tool,
 		status,
-		// 评测期间仓库被改动过：text = 旧版纯文本输出，json = 新版 {root,paths}
-		format: (() => { const r = results.get(es[0]?.callId); const t = typeof r?.result === "string" ? r.result : JSON.stringify(r?.result ?? ""); return t.includes("paths") ? "json" : "text"; })(),
+		// 评测期间仓库被改动过：text = 旧版纯文本输出，json = 结构化输出（{root,paths} 或 {total,count,offset,rows}）
+		format: (() => { const r = results.get(es[0]?.callId); const t = typeof r?.result === "string" ? r.result : JSON.stringify(r?.result ?? ""); return t.includes("paths") || t.includes("rows") ? "json" : "text"; })(),
 		ms: meta.ms,
 		answer: (final?.text ?? meta.stderrTail ?? '').replace(/\s+/g, ' ').slice(0, 200),
 	};

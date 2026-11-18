@@ -13,17 +13,20 @@ import {
 	WINDOW_SIZE,
 	SORT_FIELDS,
 	SORT_ORDERS,
+	SEARCH_COLUMNS,
+	DEFAULT_COLUMNS,
 	buildCountArgv,
 	buildSearchArgv,
 	dupeMessage,
 	esErrorText,
 	findDupe,
 	formatPath,
+	formatResult,
 	languageFromLocale,
+	normalizeColumns,
 	parseCount,
-	parseResults,
+	parseRows,
 	searchResult,
-	sliceWindow,
 	splitQuery,
 	windowOffset,
 } from '../lib/core.js';
@@ -33,6 +36,23 @@ test('sort vocabulary stays two orthogonal lists instead of a cross product', ()
 	assert.equal(new Set(SORT_FIELDS).size, 12);
 	assert.deepEqual(SORT_ORDERS, ['ascending', 'descending']);
 	assert.equal(WINDOW_SIZE, 100);
+});
+
+test('column vocabulary keeps path mandatory and defaults to it alone', () => {
+	assert.deepEqual(SEARCH_COLUMNS, ['path', 'dir', 'size', 'created', 'modified', 'accessed']);
+	assert.deepEqual(DEFAULT_COLUMNS, ['path']);
+	assert.equal(normalizeColumns(undefined)[0], 'path');
+});
+
+test('normalizeColumns puts path first, dedupes, and ignores unknown names', () => {
+	assert.deepEqual(normalizeColumns(['size', 'path', 'size']), ['path', 'size']);
+	assert.deepEqual(normalizeColumns(['modified', 'dir']), ['path', 'modified', 'dir']);
+	assert.deepEqual(normalizeColumns([]), ['path']);
+	assert.deepEqual(normalizeColumns(undefined), ['path']);
+	assert.deepEqual(normalizeColumns('size'), ['path']);
+	// The parameter enum rejects these before execution; the normalizer only
+	// refuses to invent switches for a name it does not know.
+	assert.deepEqual(normalizeColumns(['bogus', 'size']), ['path', 'size']);
 });
 
 test('findDupe reports the operator and leaves lookalikes alone', () => {
@@ -62,35 +82,43 @@ test('splitQuery gives es.exe one argument per token', () => {
 	assert.deepEqual(splitQuery('foo -bar /ad'), ['foo', '"-bar"', '"/ad"']);
 });
 
-test('buildSearchArgv asks es.exe for offset + window rows and never uses -o', () => {
-	// The offset is applied in-process, so es.exe is asked for the prefix that
-	// contains the window: `-n offset + limit`, no viewer offset switch.
+test('buildSearchArgv pages with the viewport switches and the requested columns', () => {
+	// The default window carries the path column and nothing else: the count is
+	// applied by es.exe, so no `-n` prefix is pulled through the plugin.
 	assert.deepEqual(
-		buildSearchArgv('ext:md handbook', { sort: null, type: 'all', offset: 0, limit: 5 }),
-		['-n', '5', 'ext:md', 'handbook'],
+		buildSearchArgv('ext:md handbook', {}),
+		['-viewport-offset', '0', '-viewport-count', '100', '-name', '-path-column', '-json', 'ext:md', 'handbook'],
 	);
 	assert.deepEqual(
 		buildSearchArgv('a', { sort: 'size', order: 'descending', type: 'folder', offset: 100, limit: 100 }),
-		['-n', '200', '/ad', '-sort', 'size-descending', 'a'],
+		['-viewport-offset', '100', '-viewport-count', '100', '/ad', '-sort', 'size-descending', '-name', '-path-column', '-json', 'a'],
+	);
+	// Metadata columns become display switches; byte and ISO-8601 formatting is
+	// forced so the values stay machine-readable.
+	assert.deepEqual(
+		buildSearchArgv('a', { columns: ['size', 'modified'] }),
+		['-viewport-offset', '0', '-viewport-count', '100', '-name', '-path-column', '-size', '-date-modified', '-size-format', '1', '-date-format', '1', '-json', 'a'],
+	);
+	// `dir` needs the attributes column; it must not drag the size/date formats in.
+	assert.deepEqual(
+		buildSearchArgv('a', { columns: ['dir'] }),
+		['-viewport-offset', '0', '-viewport-count', '100', '-name', '-path-column', '-attributes', '-json', 'a'],
+	);
+	// Duplicates collapse, and the switch order follows the normalized selection.
+	assert.deepEqual(
+		buildSearchArgv('a', { columns: ['modified', 'path', 'modified', 'size'] }),
+		['-viewport-offset', '0', '-viewport-count', '100', '-name', '-path-column', '-date-modified', '-size', '-size-format', '1', '-date-format', '1', '-json', 'a'],
 	);
 	// No order: es.exe's own default direction, no suffix added.
 	assert.deepEqual(
-		buildSearchArgv('a', { sort: 'name', type: 'all', offset: 0, limit: 100 }),
-		['-n', '100', '-sort', 'name', 'a'],
-	);
-	assert.deepEqual(
-		buildSearchArgv('a', { sort: 'name', order: 'ascending', type: 'all', offset: 0, limit: 100 }),
-		['-n', '100', '-sort', 'name-ascending', 'a'],
-	);
-	assert.deepEqual(
-		buildSearchArgv('a', { sort: undefined, type: 'file', offset: 0, limit: 100 }),
-		['-n', '100', '/a-d', 'a'],
+		buildSearchArgv('a', { sort: 'name' }).slice(4, 6),
+		['-sort', 'name'],
 	);
 	// An order without a field sorts nothing, so it adds nothing.
-	assert.deepEqual(buildSearchArgv('a', { sort: null, order: 'descending' }), ['-n', '100', 'a']);
-	assert.deepEqual(buildSearchArgv('a', {}), ['-n', '100', 'a']);
+	assert.deepEqual(buildSearchArgv('a', { sort: null, order: 'descending' }), ['-viewport-offset', '0', '-viewport-count', '100', '-name', '-path-column', '-json', 'a']);
 	// es.exe's `-o` switches its viewer; a search stream must never carry one.
 	assert.ok(!buildSearchArgv('a', { offset: 250, limit: 100 }).includes('-o'));
+	assert.ok(!buildSearchArgv('a', { offset: 250, limit: 100 }).includes('-n'));
 });
 
 test('buildCountArgv asks for the total with the same filters and no paging', () => {
@@ -136,12 +164,57 @@ test('formatPath strips extended-length prefixes and keeps UNC in every style', 
 	assert.equal(formatPath('D:\\a\\b', 'bogus'), 'D:/a/b');
 });
 
-test('parseResults drops CR, BOM, blank lines and duplicates without trimming names', () => {
-	const text = '\uFEFFD:\\a b\\c.txt\r\nD:\\a b\\c.txt\r\n\r\nC:\\d\\e f\r\n';
-	assert.deepEqual(parseResults(text), ['D:/a b/c.txt', 'C:/d/e f']);
-	assert.deepEqual(parseResults(''), []);
-	assert.equal(parseResults('D:\\a b\\c.txt\n')[0], 'D:/a b/c.txt');
-	assert.deepEqual(parseResults('D:\\a\\b\r\n', 'wsl'), ['/mnt/d/a/b']);
+test('parseRows joins the name onto the parent path and styles it', () => {
+	const payload = JSON.stringify([
+		{ name: 'b.txt', path: 'D:\\x', size: 12, date_modified: '2026-01-02T03:04:05', attributes: 2080 },
+	]);
+	assert.deepEqual(parseRows(payload, 'posix', ['path']), [{ path: 'D:/x/b.txt' }]);
+	assert.deepEqual(parseRows(payload, 'msys', ['path', 'size', 'modified']), [
+		{ path: '/d/x/b.txt', size: 12, modified: '2026-01-02T03:04:05' },
+	]);
+});
+
+test('parseRows handles a drive root, UNC shares, and the extended-length prefix', () => {
+	const payload = JSON.stringify([
+		{ name: 'a.txt', path: 'D:' },
+		{ name: 'share', path: '\\\\server\\share' },
+		{ name: 'deep.txt', path: '\\\\?\\C:\\deep' },
+	]);
+	assert.deepEqual(
+		parseRows(payload, 'posix').map((row) => row.path),
+		['D:/a.txt', '//server/share/share', 'C:/deep/deep.txt'],
+	);
+});
+
+test('parseRows drops BOM, CRLF, blank payloads, and duplicates', () => {
+	assert.deepEqual(parseRows('', 'posix'), []);
+	assert.deepEqual(parseRows('\uFEFF[{"name":"a","path":"D:\\\\x"}]\r\n', 'posix'), [{ path: 'D:/x/a' }]);
+	const duplicated = '[{"name":"a","path":"D:\\\\x"},{"name":"a","path":"D:\\\\x"},{"name":"b","path":"D:\\\\x"}]';
+	assert.deepEqual(parseRows(duplicated, 'posix').map((row) => row.path), ['D:/x/a', 'D:/x/b']);
+});
+
+test('parseRows nulls metadata the index could not report and reads the folder bit', () => {
+	const payload = JSON.stringify([
+		{ name: 'folder', path: 'D:\\x', attributes: 2064, size: 0, date_created: null },
+		{ name: 'file', path: 'D:\\x', attributes: 2080, size: 7 },
+		{ name: 'unknown', path: 'D:\\x' },
+	]);
+	const rows = parseRows(payload, 'posix', ['dir', 'size', 'created']);
+	assert.deepEqual(rows, [
+		{ path: 'D:/x/folder', dir: true, size: 0, created: null },
+		{ path: 'D:/x/file', dir: false, size: 7, created: null },
+		{ path: 'D:/x/unknown', dir: false, size: null, created: null },
+	]);
+	// Without the columns, the keys do not exist at all.
+	assert.deepEqual(parseRows(payload, 'posix', ['path'])[0], { path: 'D:/x/folder' });
+});
+
+test('parseRows keeps non-ASCII names and rejects non-JSON output', () => {
+	const payload = JSON.stringify([{ name: '😌.png', path: 'D:\\图片\\表情' }]);
+	assert.deepEqual(parseRows(payload, 'posix'), [{ path: 'D:/图片/表情/😌.png' }]);
+	assert.throws(() => parseRows('D:\\x\\a.txt\r\n', 'posix'), /unparsable column payload/);
+	assert.throws(() => parseRows('{"a":1}', 'posix'), /not an array/);
+	assert.deepEqual(parseRows('[1,"x",null]', 'posix'), []);
 });
 
 test('windowOffset keeps the requested offset inside the result list', () => {
@@ -161,34 +234,33 @@ test('windowOffset keeps the requested offset inside the result list', () => {
 	assert.equal(windowOffset(7, 7), 7);
 });
 
-test('sliceWindow drops the prefix and caps the window', () => {
-	const rows = ['p0', 'p1', 'p2', 'p3', 'p4', 'p5', 'p6'];
-	assert.deepEqual(sliceWindow(rows, 0, 3), ['p0', 'p1', 'p2']);
-	assert.deepEqual(sliceWindow(rows, 3, 3), ['p3', 'p4', 'p5']);
-	assert.deepEqual(sliceWindow(rows, 6, 3), ['p6']);
-	// The end of the prefix list is an empty window, never a repeated one.
-	assert.deepEqual(sliceWindow(rows, 7, 3), []);
-	assert.deepEqual(sliceWindow([], 0, 100), []);
-});
-
 test('searchResult reports the total, the window size and its 0-based offset', () => {
 	assert.deepEqual(
-		searchResult({ total: 2, offset: 0, results: ['D:/a', 'C:/b'] }),
-		{ total: 2, count: 2, offset: 0, paths: ['D:/a', 'C:/b'] },
+		searchResult({ total: 2, offset: 0, rows: [{ path: 'D:/a' }, { path: 'C:/b' }] }),
+		{ total: 2, count: 2, offset: 0, rows: [{ path: 'D:/a' }, { path: 'C:/b' }] },
 	);
 	assert.deepEqual(
-		searchResult({ total: 250, offset: 100, results: ['D:/c'] }),
-		{ total: 250, count: 1, offset: 100, paths: ['D:/c'] },
+		searchResult({ total: 250, offset: 100, rows: [{ path: 'D:/c' }] }),
+		{ total: 250, count: 1, offset: 100, rows: [{ path: 'D:/c' }] },
 	);
 	assert.deepEqual(
-		searchResult({ total: 0, offset: 0, results: [] }),
-		{ total: 0, count: 0, offset: 0, paths: [] },
+		searchResult({ total: 0, offset: 0, rows: [] }),
+		{ total: 0, count: 0, offset: 0, rows: [] },
 	);
 	// Past the end: the total is retained, the offset names the end of the list.
 	assert.deepEqual(
-		searchResult({ total: 10, offset: 10, results: [] }),
-		{ total: 10, count: 0, offset: 10, paths: [] },
+		searchResult({ total: 10, offset: 10, rows: [] }),
+		{ total: 10, count: 0, offset: 10, rows: [] },
 	);
+});
+
+test('formatResult renders valid JSON with one row per line', () => {
+	const result = { total: 9, count: 2, offset: 0, rows: [{ path: 'D:/a' }, { path: 'D:/b', size: 3 }] };
+	const text = formatResult(result);
+	assert.deepEqual(JSON.parse(text), result);
+	assert.equal(text.split('\n').length, 4);
+	assert.match(text, /^\{"total":9,"count":2,"offset":0,"rows":\[/);
+	assert.equal(formatResult({ total: 0, count: 0, offset: 0, rows: [] }), '{"total":0,"count":0,"offset":0,"rows":[]}');
 });
 
 test('esErrorText localizes both the IPC failure and the generic failure', () => {
@@ -224,7 +296,7 @@ test('languageFromLocale and dupeMessage pick the session language', () => {
 });
 
 test('live: es.exe answers through the count and search argv', (t) => {
-	const scratch = join(dirname(fileURLToPath(import.meta.url)), '.es-smoke.txt');
+	const scratch = join(dirname(fileURLToPath(import.meta.url)), '.es-smoke.json');
 	const exe = process.env.DSH_ES_EXE ?? 'es.exe';
 	mkdirSync(dirname(scratch), { recursive: true });
 
@@ -246,15 +318,26 @@ test('live: es.exe answers through the count and search argv', (t) => {
 		const count = parseCount(counted.output);
 		assert.ok(Number.isInteger(count) && count >= 0, `bad count: ${count}`);
 
-		const searched = run(buildSearchArgv('*', { sort: null, type: 'all', offset: 0, limit: 5 }));
+		const searched = run(buildSearchArgv('*', { offset: 0, limit: 5 }));
 		if (searched.result.status === 8) return t.skip('Everything is not running (es.exe error 8)');
 		assert.equal(searched.result.status, 0, searched.output);
-		const results = parseResults(searched.output);
-		assert.ok(results.length > 0, 'the Everything index returned nothing at all');
-		assert.ok(results.length <= 5, `-n 5 over-delivered: ${results.length}`);
-		for (const path of results) {
-			assert.ok(!path.includes('\\'), `backslash reached the tool boundary: ${path}`);
-			assert.ok(/^([A-Za-z]:\/|\/\/)/.test(path), `not an absolute POSIX path: ${path}`);
+		const rows = parseRows(searched.output, 'posix');
+		assert.ok(rows.length > 0, 'the Everything index returned nothing at all');
+		assert.ok(rows.length <= 5, `-viewport-count 5 over-delivered: ${rows.length}`);
+		for (const row of rows) {
+			assert.deepEqual(Object.keys(row), ['path'], 'the default window must carry the path column only');
+			assert.ok(!row.path.includes('\\'), `backslash reached the tool boundary: ${row.path}`);
+			assert.ok(/^([A-Za-z]:\/|\/\/)/.test(row.path), `not an absolute POSIX path: ${row.path}`);
+		}
+
+		const enriched = run(buildSearchArgv('*', { offset: 0, limit: 5, columns: ['dir', 'size', 'modified'] }));
+		assert.equal(enriched.result.status, 0, enriched.output);
+		const detailed = parseRows(enriched.output, 'posix', ['dir', 'size', 'modified']);
+		assert.ok(detailed.length > 0, 'the column search returned nothing at all');
+		for (const row of detailed) {
+			assert.equal(typeof row.dir, 'boolean', `dir is not a boolean: ${JSON.stringify(row)}`);
+			assert.ok(row.size === null || Number.isInteger(row.size), `size is not an integer: ${JSON.stringify(row)}`);
+			assert.ok(row.modified === null || /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(row.modified), `modified is not ISO-8601: ${JSON.stringify(row)}`);
 		}
 
 		// Regression: a multi-term query handed over as one argument makes es.exe
