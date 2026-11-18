@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Everything 文件搜索",
+    "description": "通过 Everything 索引全盘搜索文件名，提供 es_search 工具；可在插件设置中调整每次返回的窗口大小。"
+  }
+}

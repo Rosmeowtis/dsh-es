@@ -5,10 +5,11 @@
 # absolute path (e.g. 'C:/Program Files/Everything/es.exe'). Everything itself
 # must be running — es.exe is only its IPC client.
 #
-# `pageSize` is how many paths one `es_search` call returns (1-1000).
+# `windowSize` is how many paths one `es_search` call returns (1-1000). The
+# plugin's settings page (Settings → Plugins → dsh-es) edits it live.
 - insert:
     - id: es-search
       name: 'dsh-es'
       config:
         executable: 'es.exe'
-        pageSize: 100
+        windowSize: 100

@@ -1,5 +1,5 @@
 /**
- * Runnable check for dsh-es: pure argv/parse/style/paging logic, plus one live
+ * Runnable check for dsh-es: pure argv/parse/style/window logic, plus one live
  * es.exe round trip that skips itself when Everything or es.exe is unavailable.
  * `npm test` (Node's test runner over the test directory).
  */
@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-	PAGE_SIZE,
+	WINDOW_SIZE,
 	SORT_FIELDS,
 	SORT_ORDERS,
 	buildCountArgv,
@@ -20,18 +20,18 @@ import {
 	findDupe,
 	formatPath,
 	languageFromLocale,
-	paginate,
 	parseCount,
 	parseResults,
 	searchResult,
 	splitQuery,
+	windowOffset,
 } from '../lib/core.js';
 
 test('sort vocabulary stays two orthogonal lists instead of a cross product', () => {
 	assert.equal(SORT_FIELDS.length, 12);
 	assert.equal(new Set(SORT_FIELDS).size, 12);
 	assert.deepEqual(SORT_ORDERS, ['ascending', 'descending']);
-	assert.equal(PAGE_SIZE, 100);
+	assert.equal(WINDOW_SIZE, 100);
 });
 
 test('findDupe reports the operator and leaves lookalikes alone', () => {
@@ -61,7 +61,7 @@ test('splitQuery gives es.exe one argument per token', () => {
 	assert.deepEqual(splitQuery('foo -bar /ad'), ['foo', '"-bar"', '"/ad"']);
 });
 
-test('buildSearchArgv pins the switch order and page window', () => {
+test('buildSearchArgv pins the switch order and result window', () => {
 	// One argument per token: a space inside a single argument makes es.exe
 	// re-quote it and Everything then reads the whole thing as a literal phrase.
 	assert.deepEqual(
@@ -141,36 +141,40 @@ test('parseResults drops CR, BOM, blank lines and duplicates without trimming na
 	assert.deepEqual(parseResults('D:\\a\\b\r\n', 'wsl'), ['/mnt/d/a/b']);
 });
 
-test('paginate rounds pages up and clamps the request onto them', () => {
-	assert.deepEqual(paginate(0, 1), { page: 1, totalPages: 1, offset: 0 });
-	assert.deepEqual(paginate(100, 1), { page: 1, totalPages: 1, offset: 0 });
-	assert.deepEqual(paginate(101, 1), { page: 1, totalPages: 2, offset: 0 });
-	assert.deepEqual(paginate(101, 99), { page: 2, totalPages: 2, offset: 100 });
-	assert.deepEqual(paginate(201, 3), { page: 3, totalPages: 3, offset: 200 });
-	// Non-positive, fractional, or missing pages all mean page 1.
-	assert.equal(paginate(500, 0).page, 1);
-	assert.equal(paginate(500, -3).page, 1);
-	assert.equal(paginate(500, 2.5).page, 1);
-	assert.equal(paginate(500, undefined).page, 1);
+test('windowOffset keeps the requested offset inside the result list', () => {
+	assert.equal(windowOffset(0, 0), 0);
+	assert.equal(windowOffset(0, 101), 0);
+	assert.equal(windowOffset(100, 101), 100);
+	assert.equal(windowOffset(200, 201), 200);
+	// A request past the end lands on the end, so the window comes back empty
+	// instead of repeating an earlier one.
+	assert.equal(windowOffset(99, 10), 10);
+	assert.equal(windowOffset(1000, 0), 0);
+	// Missing, negative, or fractional offsets all mean the start.
+	assert.equal(windowOffset(undefined, 500), 0);
+	assert.equal(windowOffset(-3, 500), 0);
+	assert.equal(windowOffset(2.5, 500), 0);
+	// An offset exactly at the end is allowed and yields an empty window.
+	assert.equal(windowOffset(7, 7), 7);
 });
 
-test('paginate honours a configured page size', () => {
-	assert.deepEqual(paginate(101, 1, 50), { page: 1, totalPages: 3, offset: 0 });
-	assert.deepEqual(paginate(101, 2, 50), { page: 2, totalPages: 3, offset: 50 });
-	assert.deepEqual(paginate(101, 9, 50), { page: 3, totalPages: 3, offset: 100 });
-	assert.deepEqual(paginate(7, 1, 1), { page: 1, totalPages: 7, offset: 0 });
-	assert.deepEqual(paginate(7, 7, 1), { page: 7, totalPages: 7, offset: 6 });
-	assert.deepEqual(paginate(0, 1, 250), { page: 1, totalPages: 1, offset: 0 });
-});
-
-test('searchResult mirrors glob\'s root+paths shape and keeps the paging facts', () => {
+test('searchResult reports the total, the window size and its 0-based offset', () => {
 	assert.deepEqual(
-		searchResult({ count: 2, page: 1, totalPages: 1, results: ['D:/a', 'C:/b'] }),
-		{ root: null, paths: ['D:/a', 'C:/b'], count: 2, page: 1, totalPages: 1 },
+		searchResult({ total: 2, offset: 0, results: ['D:/a', 'C:/b'] }),
+		{ total: 2, count: 2, offset: 0, paths: ['D:/a', 'C:/b'] },
 	);
 	assert.deepEqual(
-		searchResult({ count: 0, page: 1, totalPages: 1, results: [] }),
-		{ root: null, paths: [], count: 0, page: 1, totalPages: 1 },
+		searchResult({ total: 250, offset: 100, results: ['D:/c'] }),
+		{ total: 250, count: 1, offset: 100, paths: ['D:/c'] },
+	);
+	assert.deepEqual(
+		searchResult({ total: 0, offset: 0, results: [] }),
+		{ total: 0, count: 0, offset: 0, paths: [] },
+	);
+	// Past the end: the total is retained, the offset names the end of the list.
+	assert.deepEqual(
+		searchResult({ total: 10, offset: 10, results: [] }),
+		{ total: 10, count: 0, offset: 10, paths: [] },
 	);
 });
 

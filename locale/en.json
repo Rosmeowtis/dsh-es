@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Everything file search",
+    "description": "Searches file names across every indexed volume through Everything and exposes the es_search tool; the settings page controls how many paths one call returns."
+  }
+}
