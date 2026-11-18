@@ -5,18 +5,26 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
-import { Config, DESCRIPTION, DOC_PATHS } from '../lib/index.js';
+import { apply, Config, DESCRIPTION, DOC_PATHS } from '../lib/index.js';
 
-test('Config defaults the executable and window size', () => {
+test('Config defaults the executable, window size and timeout', () => {
 	const config = new Config({});
-	assert.equal(config.executable, 'es.exe');
+	assert.equal(config.executable.get(), 'es.exe');
 	assert.equal(config.windowSize.get(), 100);
+	assert.equal(config.timeoutMs.get(), 30000);
 });
 
-test('Config accepts a window size and exposes it through a live reference', () => {
-	const config = new Config({ executable: 'C:/Everything/es.exe', windowSize: 25 });
-	assert.equal(config.executable, 'C:/Everything/es.exe');
+test('Config accepts every field and exposes each through a live reference', () => {
+	const config = new Config({ executable: 'C:/Everything/es.exe', windowSize: 25, timeoutMs: 60000 });
+	// Volatile is what lets the settings page write a field at all, so each one
+	// has to be a live reference rather than a plain value.
+	for (const field of [config.executable, config.windowSize, config.timeoutMs]) {
+		assert.equal(typeof field.get, 'function');
+		assert.ok(field.get() !== undefined);
+	}
+	assert.equal(config.executable.get(), 'C:/Everything/es.exe');
 	assert.equal(config.windowSize.get(), 25);
+	assert.equal(config.timeoutMs.get(), 60000);
 });
 
 test('the tool description points at both shipped docs and stays short', () => {
@@ -43,4 +51,31 @@ test('Config rejects an out-of-range or fractional window size', () => {
 	assert.throws(() => new Config({ windowSize: 1001 }));
 	assert.throws(() => new Config({ windowSize: 2.5 }));
 	assert.throws(() => new Config({ windowSize: '100' }));
+});
+
+test('Config bounds the per-call timeout', () => {
+	assert.throws(() => new Config({ timeoutMs: 999 }));
+	assert.throws(() => new Config({ timeoutMs: 300001 }));
+	assert.throws(() => new Config({ timeoutMs: 1.5 }));
+	assert.equal(new Config({ timeoutMs: 1000 }).timeoutMs.get(), 1000);
+	assert.equal(new Config({ timeoutMs: 300000 }).timeoutMs.get(), 300000);
+});
+
+test('the tool parameter surface stays the seven existing fields', () => {
+	let definition;
+	const ctx = {
+		inject: () => {},
+		tools: { register: (tool) => { definition = tool; } },
+		subprocess: {},
+	};
+	apply(ctx, new Config({}));
+	assert.ok(definition, 'apply must register the tool');
+	// defineTool normalises the parameter map into a JSON schema here.
+	const parameters = definition.parameters.properties ?? definition.parameters;
+	assert.deepEqual(
+		Object.keys(parameters).sort(),
+		['columns', 'offset', 'order', 'query', 'sort', 'style', 'type'],
+		'the fix must not add tool parameters: teach the syntax instead',
+	);
+	assert.ok(definition.output.schema.properties.notes, 'the result may carry notes');
 });
