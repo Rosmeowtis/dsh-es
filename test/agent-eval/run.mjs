@@ -109,8 +109,14 @@ function parse(file) {
 		probe: probeIdx >= 0,
 		probeTool: probeIdx < 0 ? null : calls[probeIdx].tool,
 		status,
-		// 评测期间仓库被改动过：text = 旧版纯文本输出，json = 结构化输出（{root,paths} 或 {total,count,offset,rows}）
-		format: (() => { const r = results.get(es[0]?.callId); const t = typeof r?.result === "string" ? r.result : JSON.stringify(r?.result ?? ""); return t.includes("paths") || t.includes("rows") ? "json" : "text"; })(),
+		// 输出形态：当前版本一律是 JSON（{total,count,offset,rows,notes}）；text 只可能来自旧版
+		// 纯文本输出，none 表示这次运行没有调用 es_search。
+		format: (() => {
+			const result = results.get(es[0]?.callId);
+			if (es.length === 0 || result === undefined) return 'none';
+			const text = typeof result.result === 'string' ? result.result : JSON.stringify(result.result ?? '');
+			return text.includes('"rows"') || text.includes('"paths"') ? 'json' : 'text';
+		})(),
 		ms: meta.ms,
 		answer: (final?.text ?? meta.stderrTail ?? '').replace(/\s+/g, ' ').slice(0, 200),
 	};
@@ -200,15 +206,19 @@ async function report(runDir) {
 	L.push(`| es_search 调用报错数（含工具 30s 超时） | ${all.reduce((n, r) => n + r.esErrors, 0)} |`);
 	L.push(`| 未调用 es_search 的运行 | ${rows.filter((r) => r.status === 'no-es-call').length} |`);
 	L.push(`| 失败 / 超时运行 | ${rows.filter((r) => r.status === 'failed').length} / ${rows.filter((r) => r.status === 'timeout').length} |`);
-	L.push(`| 按输出格式分组（评测中途仓库被改动） | text ${rows.filter((r) => r.format === 'text').length} 次 → 查阅 ${rate(rows.filter((r) => r.format === 'text'))}；json ${rows.filter((r) => r.format === 'json').length} 次 → 查阅 ${rate(rows.filter((r) => r.format === 'json'))} |`);
+	const shaped = rows.filter((r) => r.format !== 'none');
+	const textRuns = shaped.filter((r) => r.format === 'text');
+	const jsonRuns = shaped.filter((r) => r.format === 'json');
+	L.push(`| 输出形态（text 只可能来自旧版本） | json ${jsonRuns.length} 次 → 查阅 ${rate(jsonRuns)}${textRuns.length ? `；text ${textRuns.length} 次 → 查阅 ${rate(textRuns)}` : ''} |`);
 	L.push(`| 会话隔离 | ${dupSessions.length ? `⚠ 发现重复 session id：${[...new Set(dupSessions)].join(', ')}` : `通过（${ids.length} 个 session id 互不相同）`} |`);
 	L.push(`| notes 触发的运行 / notes 条数 | ${valid.filter((r) => r.notesCount > 0).length} / ${valid.reduce((n, r) => n + r.notesCount, 0)} |`);
-	// A run that spans two commits or two descriptions cannot be read as one version.
-	const now = { descriptionSha: await descriptionSha(), ...repoState() };
+	// Compare the snapshots taken around the run, not the clock of this report:
+	// a report is often regenerated long after the last case finished.
+	const end = info.end ?? { gitRev: info.gitRev, descriptionSha: info.descriptionSha, gitDirty: info.gitDirty };
 	const drift = [];
-	if (info.gitRev !== now.gitRev) drift.push(`commit ${info.gitRev} → ${now.gitRev}`);
-	if (info.descriptionSha !== now.descriptionSha) drift.push(`描述 ${info.descriptionSha} → ${now.descriptionSha}`);
-	if (now.gitDirty) drift.push('工作区有未提交改动');
+	if (info.gitRev !== end.gitRev) drift.push(`commit ${info.gitRev} → ${end.gitRev}`);
+	if (info.descriptionSha !== end.descriptionSha) drift.push(`描述 ${info.descriptionSha} → ${end.descriptionSha}`);
+	if (end.gitDirty) drift.push('运行结束时工作区有未提交改动');
 	L.push(`| 运行期间仓库是否变动 | ${drift.length ? `⚠ ${drift.join('；')}` : '通过（commit 与工具描述均未变）'} |`, '');
 	L.push('### 各用例触发情况', '');
 	L.push('| 用例 | 类别 | 触发轮数 | 平均 es 调用 |', '|---|---|---|---|');
@@ -268,5 +278,11 @@ if (opt('report')) {
 			console.log(`${r.status} es=${r.esInputs.length} doc=${r.docRead ? r.docTiming : 'no'}`);
 		}
 	}
+	// Snapshot the state the run ended in, so the report can be regenerated later
+	// without mistaking a later commit for mid-run drift.
+	const harnessPath = join(runDir, 'harness.json');
+	const info = JSON.parse(readFileSync(harnessPath, 'utf8'));
+	info.end = { ...repoState(), descriptionSha: await descriptionSha() };
+	writeFileSync(harnessPath, JSON.stringify(info, null, 2));
 	await report(runDir);
 }
