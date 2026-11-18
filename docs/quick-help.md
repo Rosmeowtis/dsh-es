@@ -19,8 +19,8 @@
 | 前缀 / 后缀 | `report*` / `*_test.py` |
 | 整词 / 区分大小写 | `ext:py ww:test` / `case:README.md` |
 | 排除目录内容 | `ext:log path:D:/ros !path:node_modules` |
-| 目录名含空格 | `path:"C:/Program Files (x86)"` |
-| 含空格目录还要排除 | `ext:exe !path:C:/Program*Files*` |
+| 目录名含空格 | `path:"C:/Program Files (x86)"`；要排除它写 `!path:C:/Program*Files*` |
+| 只看直接子项 | `parent:D:/ros folder:`（`parent:` 只按直接父目录匹配） |
 | 时间 | `dm:today`、`dm:7days`、`dc:2025-10`、`dm:2026-10-26..2026-11-01` |
 | 大小 / 空文件 | `size:>1gb` / `size:0` |
 
