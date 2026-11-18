@@ -29,8 +29,12 @@ import {
 	parseCount,
 	parseEverythingVersion,
 	parseRows,
+	clearStall,
+	recordStallTimeout,
 	searchResult,
 	splitQuery,
+	stallRemaining,
+	STALL_HOLD_MS,
 	tokenizeQuery,
 	windowOffset,
 } from '../lib/core.js';
@@ -379,6 +383,22 @@ test('diagnoseQuery leaves working syntax alone', () => {
 	assert.equal(diagnosed.query, query);
 	assert.deepEqual(diagnosed.switches, []);
 	assert.deepEqual(diagnosed.notes, []);
+});
+
+test('the stall guard fails fast only after consecutive timeouts', () => {
+	const now = 1_000;
+	let guard = clearStall();
+	assert.equal(stallRemaining(guard, now), 0);
+	// One timeout can be an honest slow query; calls keep running.
+	guard = recordStallTimeout(guard, now);
+	assert.equal(guard.consecutive, 1);
+	assert.equal(stallRemaining(guard, now), 0);
+	// Two in a row is a wedged queue: report immediately for the hold window.
+	guard = recordStallTimeout(guard, now + 1_000);
+	assert.equal(guard.consecutive, 2);
+	assert.equal(stallRemaining(guard, now + 1_000), STALL_HOLD_MS);
+	assert.equal(stallRemaining(guard, now + 1_000 + STALL_HOLD_MS), 0);
+	assert.deepEqual(clearStall(), { consecutive: 0, blockedUntil: 0 });
 });
 
 test('the argv builders carry the switches the diagnosis extracted', () => {

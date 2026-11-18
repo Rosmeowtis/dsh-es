@@ -166,6 +166,7 @@ UNC 路径在任何风格下都是 `//server/share/x`。
 - **较新版本的语法在较旧的 Everything 上会静默失败**：`whole:`、`location:`、`ancestor:`、`empty:`、`child-count:` 等不报错，只会返回 0 或全量。工具会把能改写的改写掉（`whole:`→`wfn:`、`location:`→`path:`），改不动的在 `notes` 里说明；对照表见 [quick-help](docs/quick-help.md)。
 - **引号与空格**：查询文本里的引号经 es.exe 传参会变成字面字符；含空格的目录写成 `path:"C:/Program Files (x86)"` 交给本工具（内部转 `-path` 开关）即可，单引号无效。同一查询只能用一次这样的写法。
 - **超时**由设置页的 `timeoutMs` 控制（默认 30 秒，1000–300000）：属性过滤、`content:`、哈希类查询要读磁盘或内容，全盘执行会很慢，先用 `path:` 收窄。
+- **连续超时会快速失败**：同一进程里连续两次超时后，工具在 60 秒内直接返回「Everything 的 IPC 队列可能卡住，请重启 Everything」，而不是让每次调用都等满预算。用 pwsh 直接跑 `es.exe`（尤其是 `-n` 很大的请求）很容易把队列堵住。
 - **是索引事实，不是实时扫描。** 刚创建的文件可能还没进索引；Everything 会从 NTFS USN 日志很快补上。体积和时间也来自索引，可能比文件系统晚一拍。
 - **Everything 必须运行。** 否则 `es.exe` 以退出码 8 退出（`Everything IPC window not found`），插件会把这句本地化后回给会话。`es.exe` 缺失、以及其他非 0 退出码同样会带原文回会话（按系统 locale 输出中文或英文）。
 - **时间是本机本地时间，不带时区偏移。** 与资源管理器看到的一致；跨时区比对请自行换算。
