@@ -1,5 +1,8 @@
 # Everything 搜索语法速查表
 
+> 本页是三级披露的第三级：工具描述 → `quick-help.md` → 本页。日常任务先看前两级，本页用于查全量函数与边界情况。
+> 标 ★ 的写法在较旧的 Everything 上会被静默忽略（返回 0 或全量），§6.1 给出可用替代。
+
 ## 1. 基本语法
 
 单个搜索项（search term）的结构：
@@ -262,26 +265,30 @@
 | 近 3 天改过的 json，排除 node_modules | `ext:json dm:3days !path:node_modules` |
 | 大于 100MB 的视频 | `video: size:>100mb` |
 | 名称以 log 结尾的 txt | `stem:*log ext:txt` |
-| 区分大小写、整名匹配 README | `case:whole:README` |
+| 整名匹配 README（区分大小写） | `case:regex:^README$` |
 | 名称形如 v1.2 的文件 | `regex:^v\d+\.\d+` |
-| Program Files 下的 exe | `path:"C:\Program Files" ext:exe` |
-| 存在同名 pdf 的 jpg | `*.jpg exists:$stem:.pdf` |
-| D 盘近 7 天改过的文件夹 | `folder: location:D:\ dm:7days` |
+| Program Files 下的 exe | `path:"C:/Program Files" ext:exe` |
+| 某目录下所有 txt | `path:D:/docs ext:txt` |
+| D 盘近 7 天改过的文件夹 | `folder: path:D:/ dm:7days` |
 
 ## 5. 本插件 es_search 的配合方式
 
 **本插件的 es_search 拒绝 `dupe:` 与 `dupe-from:`**：这两个函数会对全量文件做尺寸/哈希比对，全盘执行时耗时不可接受。查询中出现即被拦截并报错，请改用其他方式缩小范围（`dupe-count:`、`dupe-min:`、`dupe-max:` 依赖 `dupe:`，同样不可用）。
 
-- 用 `path:` / `location:` / `parent:` / `ancestor:` 把搜索限定在具体目录，这是提速最有效的一步。
-- 用 `ext:` / `size:` / `dm:`（`date-modified:`）等过滤条件进一步收窄。
-- `sort`、`order`、`type`、`offset`、`style` 是**工具参数**，不是查询语法：不要写 `sort:size`、`count:` 之类的函数，改用工具参数 `sort`、`order`、`type`、`offset`、`style`。
-- 工具按固定窗口返回（窗口大小由设置页的 windowSize 决定，默认 100 条），`offset` 指定从第几条开始；插件会向 es.exe 预取前 `offset + windowSize` 条再切片，`offset` 越大预取越多，所以应把条件写精确，而不是靠深翻找目标。
+- 用 `path:` / `parent:` 把搜索限定在具体目录，这是提速最有效的一步；目录名含空格时写成 `path:"C:/Program Files (x86)"`，工具会转成 es.exe 的 `-path` 开关（引号本身不会被 es.exe 当作引号解析）。
+- 用 `ext:` / `size:` / `dm:`（`date-modified:`）等过滤条件进一步收窄；`attributes:` 本身很慢，务必先用 `path:` 收窄。
+- `sort`、`order`、`type`、`offset`、`style`、`columns` 是**工具参数**，不是查询语法：不要写 `sort:size`、`count:` 之类的函数，改用工具参数。
+- 工具按固定窗口返回（窗口大小由设置页的 windowSize 决定，默认 100 条），`offset` 指定从第几条开始；分页走 es.exe 的 `-viewport-offset` / `-viewport-count`，深翻与首页代价相同，所以应把条件写精确，而不是靠深翻找目标。
+- 结果里出现 `notes` 时，说明工具改写了你的写法或给出提醒（例如把 `location:` 换成 `path:`、把含空格的 `path:"…"` 换成 `-path` 开关），按它调整即可。
+- 同一条件在 20 秒内重复查询会复用 `total`，翻页时只多一次取窗口的调用。
 - 上游（es.exe / Everything IPC）报错会被翻译成会话语言返回，遇到"找不到文件"类错误先确认 Everything 正在运行。
 
 ## 6. 坑与限制
 
-- 这三页整体标注 **Requires Everything 1.5**；更老版本的 Everything/es.exe 上部分修饰符与函数可能不生效，需实测。
+- 本页按较新版本的 Everything 语法整理：**较旧的版本会静默忽略 §6.1 表里的写法**，结果是 0 条或全量，而不是报错。遇到看不懂的空结果，先换表中的替代写法。
 - `content:`、`md5:`、`sha256:`、`attributes:`、`type:` 等属于「读磁盘/读内容」级别，比索引类函数慢几个数量级，全盘扫描前先加上路径条件。
+- **查询文本里的引号不是引号**：经 es.exe 传参后引号会变成字面字符。含空格的目录写成 `path:"C:/Program Files (x86)"` 交给本工具（内部转成 `-path` 开关）即可；单引号无效，裸空格形式会被拆成多个词。
+- 同一查询只能用一次含空格的 `path:"…"`（两个 `-path` 开关互相冲突，返回 0），第二个会退化成 `*` 通配，括号等符号可能需要手工处理。
 - 未索引的卷、离线盘、网络位置搜不到；es.exe 依赖 Everything 服务/IPC 处于运行状态。
 - 路径分隔符是 `\`，在 `regex:` 中需写成 `\\`；`regex:` 会吞掉所有 `|`，需要字面量时用 `regex*:`。
 - 通配符匹配**整个文件名**：`foo` 是「包含 foo」，`foo*` 是「以 foo 开头」。
@@ -290,4 +297,20 @@
 - `!<a b>` 是 NOT(a AND b)，不是 (!a) AND (!b)；`< >` 分组能改求值顺序。
 - 默认 OR 优先于 AND，与多数人直觉相反，组合查询时建议显式加 `< >`。
 - 多值属性（如 `tags:`、`artist:`）默认「任一值匹配」即命中，要全部匹配加 `all-strings:`。
-- 页码从 1 开始；结果总数由完整查询决定，缩小条件比翻大页码有效。
+- `-n` 会截断计数：工具把「取总数」和「取窗口」分成两次调用，这是它必须这样做的原因。
+
+### 6.1 旧版会忽略的写法（★）
+
+| 写法 | 现象 | 替代 |
+| --- | --- | --- |
+| ★ `whole:` / `whole-filename:` | 返回 0 | `wfn:`（整名匹配） |
+| ★ `location:` | 返回 0 | `path:` |
+| ★ `ancestor:` | 返回 0 | `path:`（近似：含子目录） |
+| ★ `name:` | 返回 0 | 直接写词 |
+| ★ `start-with:` / `prefix:` | 返回 0 | `x*` |
+| ★ `end-with:` / `suffix:` | 返回 0 | `*x` |
+| ★ `empty:` | 返回错误集合（并非空目录） | `folder:` 后自行判定 |
+| ★ `exists:` / `child-count:` / `parent-count:` / `descendant:` / `sibling:` | 返回 0 | 无等价写法 |
+| ★ `pinyin:` / `soundex:` / `to-*:` / `wildcards:` / `regex*:` | 返回 0 | 无等价写法 |
+| `attributes:` | 可用但极慢（全盘可达数十秒） | 先用 `path:` 收窄；工具会转成 `/a` 开关 |
+| `len:` / `count:` / `child:` / `folder:` / `file:` / `ww:` / `case:` / `wfn:` | 正常 | — |

@@ -134,9 +134,9 @@ UNC 路径在任何风格下都是 `//server/share/x`。
 
 ## 查询语法
 
-常用语法（通配符、反选、`ext:`、`size:`、`date-modified:`、`path:`、`parent:`、`case:`、`regex:` 等）见随包分发的速查表 [`docs/search-syntax.md`](docs/search-syntax.md)。
+语法按三级披露：工具描述里是最容易写错的那几条，随包的短速查表 [`docs/quick-help.md`](docs/quick-help.md)（一屏、高频场景），全量函数与边界情况在 [`docs/full-search-syntax.md`](docs/full-search-syntax.md)（含「旧版会忽略的写法」表）。
 
-工具描述里给出的是安装后该文件的**绝对路径**：插件运行时用 `import.meta.url` 解析出包内 `docs/search-syntax.md` 的真实位置，所以模型拿到的是本机可直接读取的路径，而不是一个相对路径。
+工具描述里给出的是安装后这两个文件的**绝对路径**：插件运行时用 `import.meta.url` 解析出包内 `docs/quick-help.md` 与 `docs/full-search-syntax.md` 的真实位置，所以模型拿到的是可直接读取的路径，而不是相对路径。文件缺失时描述里会自动省略对应那一句，不会指向不存在的文件。
 
 几条最常用的：
 
