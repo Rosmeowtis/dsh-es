@@ -46,7 +46,7 @@ dsh --profile web --dump-config
 
 ### 设置页
 
-`windowSize` 在 Web 界面的 **设置 → 插件 → 查看 dsh-es**（插件页）里配置：一个数字输入框加“保存 windowSize”。保存后写入该 profile 的 `cordis.patch.yml` 中 `es-search` 条目，并立刻对运行中的工具生效。
+`windowSize` 在 Web 界面的插件页里配置：侧边栏 **插件 → 已安装插件 → 查看 Everything 文件搜索**，一个数字输入框加“保存 windowSize”。保存后写入该 profile 的 `cordis.patch.yml` 中 `es-search` 条目，并立刻对运行中的工具生效（无需重启）。
 
 ## 参数
 
@@ -84,8 +84,9 @@ dsh --profile web --dump-config
 - `paths` 是本窗口内的路径，按 `style` 转换。
 - 没有命中时 `paths` 为空数组，`total` / `count` / `offset` 都是 `0`。
 - `offset` 超出末尾时会被夹到 `total`（返回空窗口，`count` 为 `0`），不会重复上一窗口。
-- 窗口：先从 `es.exe` 取总数（`-get-result-count`），再取 `-n <windowSize> -o <offset>`；命中数不超过 `windowSize` 时一次就能取完。`offset >= total` 时不再跑取结果那一次。
+- 窗口：先从 `es.exe` 取总数（`-get-result-count`），再用 `-n <offset + windowSize>` 预取前缀，然后在插件侧丢掉前 `offset` 条、截取 `windowSize` 条。**不使用 es.exe 的偏移/视图参数**（`-o` 是打开结果，不是分页）。`offset >= total` 时不再跑取结果那一次。
 - 每次调用最多 spawn 两次 `es.exe`：一次取总数，一次取窗口（`total` 为 0 或 `offset` 已到末尾时只跑取总数那一次）。
+- `offset` 越大，`es.exe` 要返回的行越多，越容易撞到 1 MiB 输出上限；需要深翻时请先收窄查询。
 
 ### 路径风格
 

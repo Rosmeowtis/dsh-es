@@ -275,7 +275,7 @@
 - 用 `path:` / `location:` / `parent:` / `ancestor:` 把搜索限定在具体目录，这是提速最有效的一步。
 - 用 `ext:` / `size:` / `dm:`（`date-modified:`）等过滤条件进一步收窄。
 - `sort`、`order`、`type`、`offset`、`style` 是**工具参数**，不是查询语法：不要写 `sort:size`、`count:` 之类的函数，改用工具参数 `sort`、`order`、`type`、`offset`、`style`。
-- 工具按固定窗口返回（窗口大小由设置页的 windowSize 决定，默认 100 条），`offset` 指定从第几条开始；要更多结果就用更大的 `offset` 继续取，所以应把条件写精确，而不是靠遍历窗口找目标。
+- 工具按固定窗口返回（窗口大小由设置页的 windowSize 决定，默认 100 条），`offset` 指定从第几条开始；插件会向 es.exe 预取前 `offset + windowSize` 条再切片，`offset` 越大预取越多，所以应把条件写精确，而不是靠深翻找目标。
 - 上游（es.exe / Everything IPC）报错会被翻译成会话语言返回，遇到"找不到文件"类错误先确认 Everything 正在运行。
 
 ## 6. 坑与限制

@@ -6,7 +6,8 @@
 # must be running — es.exe is only its IPC client.
 #
 # `windowSize` is how many paths one `es_search` call returns (1-1000). The
-# plugin's settings page (Settings → Plugins → dsh-es) edits it live.
+# plugin's settings page (sidebar Plugins → Installed plugins → View
+# Everything file search) edits it live.
 - insert:
     - id: es-search
       name: 'dsh-es'

@@ -23,6 +23,7 @@ import {
 	parseCount,
 	parseResults,
 	searchResult,
+	sliceWindow,
 	splitQuery,
 	windowOffset,
 } from '../lib/core.js';
@@ -61,33 +62,35 @@ test('splitQuery gives es.exe one argument per token', () => {
 	assert.deepEqual(splitQuery('foo -bar /ad'), ['foo', '"-bar"', '"/ad"']);
 });
 
-test('buildSearchArgv pins the switch order and result window', () => {
-	// One argument per token: a space inside a single argument makes es.exe
-	// re-quote it and Everything then reads the whole thing as a literal phrase.
+test('buildSearchArgv asks es.exe for offset + window rows and never uses -o', () => {
+	// The offset is applied in-process, so es.exe is asked for the prefix that
+	// contains the window: `-n offset + limit`, no viewer offset switch.
 	assert.deepEqual(
 		buildSearchArgv('ext:md handbook', { sort: null, type: 'all', offset: 0, limit: 5 }),
-		['-n', '5', '-o', '0', 'ext:md', 'handbook'],
+		['-n', '5', 'ext:md', 'handbook'],
 	);
 	assert.deepEqual(
 		buildSearchArgv('a', { sort: 'size', order: 'descending', type: 'folder', offset: 100, limit: 100 }),
-		['-n', '100', '-o', '100', '/ad', '-sort', 'size-descending', 'a'],
+		['-n', '200', '/ad', '-sort', 'size-descending', 'a'],
 	);
 	// No order: es.exe's own default direction, no suffix added.
 	assert.deepEqual(
 		buildSearchArgv('a', { sort: 'name', type: 'all', offset: 0, limit: 100 }),
-		['-n', '100', '-o', '0', '-sort', 'name', 'a'],
+		['-n', '100', '-sort', 'name', 'a'],
 	);
 	assert.deepEqual(
 		buildSearchArgv('a', { sort: 'name', order: 'ascending', type: 'all', offset: 0, limit: 100 }),
-		['-n', '100', '-o', '0', '-sort', 'name-ascending', 'a'],
+		['-n', '100', '-sort', 'name-ascending', 'a'],
 	);
 	assert.deepEqual(
 		buildSearchArgv('a', { sort: undefined, type: 'file', offset: 0, limit: 100 }),
-		['-n', '100', '-o', '0', '/a-d', 'a'],
+		['-n', '100', '/a-d', 'a'],
 	);
 	// An order without a field sorts nothing, so it adds nothing.
-	assert.deepEqual(buildSearchArgv('a', { sort: null, order: 'descending' }), ['-n', '100', '-o', '0', 'a']);
-	assert.deepEqual(buildSearchArgv('a', {}), ['-n', '100', '-o', '0', 'a']);
+	assert.deepEqual(buildSearchArgv('a', { sort: null, order: 'descending' }), ['-n', '100', 'a']);
+	assert.deepEqual(buildSearchArgv('a', {}), ['-n', '100', 'a']);
+	// es.exe's `-o` switches its viewer; a search stream must never carry one.
+	assert.ok(!buildSearchArgv('a', { offset: 250, limit: 100 }).includes('-o'));
 });
 
 test('buildCountArgv asks for the total with the same filters and no paging', () => {
@@ -156,6 +159,16 @@ test('windowOffset keeps the requested offset inside the result list', () => {
 	assert.equal(windowOffset(2.5, 500), 0);
 	// An offset exactly at the end is allowed and yields an empty window.
 	assert.equal(windowOffset(7, 7), 7);
+});
+
+test('sliceWindow drops the prefix and caps the window', () => {
+	const rows = ['p0', 'p1', 'p2', 'p3', 'p4', 'p5', 'p6'];
+	assert.deepEqual(sliceWindow(rows, 0, 3), ['p0', 'p1', 'p2']);
+	assert.deepEqual(sliceWindow(rows, 3, 3), ['p3', 'p4', 'p5']);
+	assert.deepEqual(sliceWindow(rows, 6, 3), ['p6']);
+	// The end of the prefix list is an empty window, never a repeated one.
+	assert.deepEqual(sliceWindow(rows, 7, 3), []);
+	assert.deepEqual(sliceWindow([], 0, 100), []);
 });
 
 test('searchResult reports the total, the window size and its 0-based offset', () => {
