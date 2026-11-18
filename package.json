@@ -1,7 +1,7 @@
 {
   "name": "dsh-es",
-  "version": "0.3.0",
-  "description": "Whole-disk file search for DeepSeek Harness, backed by Everything's es.exe index: one es_search tool returning a windowed {total,count,offset,rows} result with selectable path/size/dir/time columns, POSIX/MSYS/WSL path styles, and a settings-page window size",
+  "version": "0.4.0",
+  "description": "Whole-disk file search for DeepSeek Harness, backed by Everything's es.exe index: one es_search tool returning a windowed {total,count,offset,rows,notes} result with selectable path/size/dir/time columns, POSIX/MSYS/WSL path styles, a diagnosis for queries es.exe cannot carry, and a settings page for the es.exe path, window size and call timeout",
   "type": "module",
   "main": "lib/index.js",
   "icon": "./icon.svg",
