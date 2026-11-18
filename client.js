@@ -22,7 +22,7 @@ window.__ModuleLoader__.load({
 				rejected: '保存失败或配置已在别处变更。草稿已保留；请重新打开页面核对后再保存。',
 				invalid: 'windowSize 必须是 1–1000 之间的整数。',
 				readOnly: '配置不可用或当前连接不允许写入。',
-				details: 'es_search 通过 Everything 的 es.exe 索引全盘搜索文件名；这里控制单次搜索向 Agent 返回多少条路径。',
+				details: 'es_search 通过 Everything 的 es.exe 索引全盘搜索文件名；这里控制单次搜索向 Agent 返回多少条命中记录（每条含路径与所请求的列）。',
 				current: '当前生效值：',
 			},
 			en: {
@@ -34,7 +34,7 @@ window.__ModuleLoader__.load({
 				rejected: 'Save failed or settings changed elsewhere. Your draft was kept; reopen this page to review before saving again.',
 				invalid: 'windowSize must be an integer between 1 and 1000.',
 				readOnly: 'Settings are unavailable or this connection is read-only.',
-				details: 'es_search searches file names across every indexed volume through Everything es.exe; this controls how many paths one call returns to the agent.',
+				details: 'es_search searches file names across every indexed volume through Everything es.exe; this controls how many hits one call returns to the agent (each with its path and the requested columns).',
 				current: 'Current value: ',
 			},
 		};

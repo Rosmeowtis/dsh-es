@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Everything file search",
-    "description": "Searches file names across every indexed volume through Everything and exposes the es_search tool; the settings page controls how many paths one call returns."
+    "description": "Searches file names across every indexed volume through Everything and exposes the es_search tool; one call returns a window of rows with the requested columns (path/size/dir/time), and the settings page controls the window size."
   }
 }
