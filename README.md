@@ -15,6 +15,12 @@ harness 自带的 `glob` / `grep` 被限制在工作区内，跨盘、跨目录�
 ## 安装
 
 ```sh
+dsh plugin --profile web add dsh-es
+```
+
+在本仓库里改代码时，改成装当前目录：
+
+```sh
 pnpm install
 dsh plugin --profile web add .
 ```
