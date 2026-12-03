@@ -36,6 +36,14 @@
     "whole-disk"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rosmeowtis/dsh-es.git"
+  },
+  "homepage": "https://github.com/rosmeowtis/dsh-es#readme",
+  "bugs": {
+    "url": "https://github.com/rosmeowtis/dsh-es/issues"
+  },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
